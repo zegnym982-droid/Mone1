@@ -1,1 +1,509 @@
+"use client";
+import React, { useEffect, useMemo, useState } from "react";
+
+/**
+ * MONA VPN — One Page Site (React + Tailwind, TSX-safe)
+ * - Тёмный минимализм, лёгкие градиенты
+ * - Акцентный красный (минимально), размытые анимированные "blobs"
+ * - CTA → https://t.me/monavpn_bot
+ * - Динамический блок статуса с /api/status (есть фоллбек)
+ */
+
+type SvgProps = React.SVGProps<SVGSVGElement>;
+
+type Region = { name: string; status: "up" | "degraded" | "down"; latency_ms: number };
+export type StatusResponse = {
+  updated_at: string;
+  overall: "up" | "degraded" | "down";
+  message: string;
+  regions: Region[];
+};
+
+// ==== Иконки ====
+const IconSpeed: React.FC<SvgProps> = (props) => (
+  <svg viewBox="0 0 24 24" fill="none" aria-hidden="true" {...props}>
+    <path d="M6 19a9 9 0 1112 0" stroke="currentColor" strokeWidth="1.5" />
+    <path d="M12 13l5-5" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" />
+    <circle cx="12" cy="13" r="1.2" fill="currentColor" />
+  </svg>
+);
+const IconShield: React.FC<SvgProps> = (props) => (
+  <svg viewBox="0 0 24 24" fill="none" aria-hidden="true" {...props}>
+    <path d="M12 3l7 3v6c0 5-3.5 7.5-7 9-3.5-1.5-7-4-7-9V6l7-3z" stroke="currentColor" strokeWidth="1.5" />
+    <path d="M9 12l2 2 4-4" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" />
+  </svg>
+);
+const IconBypass: React.FC<SvgProps> = (props) => (
+  <svg viewBox="0 0 24 24" fill="none" aria-hidden="true" {...props}>
+    <path d="M3 12h18M12 3v18" stroke="currentColor" strokeWidth="1.5" opacity=".25" />
+    <path d="M4 8l4 4-4 4M20 16l-4-4 4-4" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" />
+  </svg>
+);
+const IconNoLogs: React.FC<SvgProps> = (props) => (
+  <svg viewBox="0 0 24 24" fill="none" aria-hidden="true" {...props}>
+    <path d="M4 5h12v10H4z" stroke="currentColor" strokeWidth="1.5" />
+    <path d="M16 7h4v12H8" stroke="currentColor" strokeWidth="1.5" />
+    <path d="M3 3l18 18" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" />
+  </svg>
+);
+const IconMenu: React.FC<SvgProps> = (props) => (
+  <svg viewBox="0 0 24 24" fill="none" aria-hidden="true" {...props}>
+    <path d="M4 6h16M4 12h16M4 18h16" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" />
+  </svg>
+);
+const IconClose: React.FC<SvgProps> = (props) => (
+  <svg viewBox="0 0 24 24" fill="none" aria-hidden="true" {...props}>
+    <path d="M6 6l12 12M18 6L6 18" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" />
+  </svg>
+);
+
+// ==== Утилиты ====
+const tgLink = "https://t.me/monavpn_bot";
+const formatTime = (d: Date) => new Intl.DateTimeFormat(undefined, { hour: "2-digit", minute: "2-digit" }).format(d);
+
+// Валидация ответа статуса
+export const validateStatusResponse = (o: unknown): o is StatusResponse => {
+  if (!o || typeof o !== "object") return false;
+  const x = o as any;
+  if (typeof x.updated_at !== "string") return false;
+  if (!["up", "degraded", "down"].includes(x.overall)) return false;
+  if (typeof x.message !== "string") return false;
+  if (!Array.isArray(x.regions)) return false;
+  for (const r of x.regions) {
+    if (typeof r?.name !== "string") return false;
+    if (!["up", "degraded", "down"].includes(r?.status)) return false;
+    if (typeof r?.latency_ms !== "number") return false;
+  }
+  return true;
+};
+
+// ==== Глобальные стили и фон ====
+const GlobalStyles: React.FC = () => (
+  <style>{`
+    @keyframes blob {
+      0%, 100% { transform: translate(0, 0) scale(1); }
+      33% { transform: translate(20px, -30px) scale(1.05); }
+      66% { transform: translate(-25px, 15px) scale(0.98); }
+    }
+    .animate-blob { animation: blob 18s ease-in-out infinite; }
+    .animate-blob-slow { animation: blob 28s ease-in-out infinite; }
+    .animation-delay-2000 { animation-delay: 2s; }
+    .animation-delay-4000 { animation-delay: 4s; }
+    .animation-delay-8000 { animation-delay: 8s; }
+  `}</style>
+);
+
+const GlobalBackground: React.FC = () => (
+  <div className="pointer-events-none absolute inset-0 -z-20 overflow-hidden" aria-hidden="true">
+    {/* Хаотичные красные размытые элементы по всему сайту */}
+    <div className="absolute top-[10%] left-[5%] w-[24rem] h-[24rem] rounded-full blur-[170px] opacity-20 animate-blob bg-[radial-gradient(closest-side,rgba(239,68,68,0.45),rgba(239,68,68,0)_60%)]" />
+    <div className="absolute bottom-[12%] right-[10%] w-[28rem] h-[28rem] rounded-full blur-[190px] opacity-16 animate-blob-slow animation-delay-2000 bg-[radial-gradient(closest-side,rgba(239,68,68,0.40),rgba(239,68,68,0)_60%)]" />
+    <div className="absolute top-[55%] left-[60%] w-[22rem] h-[22rem] rounded-full blur-[180px] opacity-14 animate-blob animation-delay-4000 bg-[radial-gradient(closest-side,rgba(239,68,68,0.35),rgba(239,68,68,0)_62%)]" />
+  </div>
+);
+
+// ==== Хук статуса ====
+const useStatus = () => {
+  const [data, setData] = useState<StatusResponse | null>(null);
+  const [error, setError] = useState<Error | null>(null);
+  const [lastUpdate, setLastUpdate] = useState<Date | null>(null);
+
+  useEffect(() => {
+    let isMounted = true;
+    const load = async () => {
+      try {
+        setError(null);
+        const res = await fetch("/api/status", { cache: "no-store" });
+        if (!res.ok) throw new Error("Bad status " + res.status);
+        const json = (await res.json()) as unknown;
+        if (!validateStatusResponse(json)) throw new Error("Invalid schema");
+        if (isMounted) {
+          setData(json as StatusResponse);
+          setLastUpdate(new Date());
+        }
+      } catch (e: any) {
+        if (isMounted) {
+          setError(e);
+          const fallback: StatusResponse = {
+            updated_at: new Date().toISOString(),
+            overall: "up",
+            message: "Все сервера MONA работают стабильно",
+            regions: [
+              { name: "EU", status: "up", latency_ms: 28 },
+              { name: "RU", status: "up", latency_ms: 35 },
+              { name: "ASIA", status: "up", latency_ms: 72 },
+            ],
+          };
+          setData(fallback);
+          setLastUpdate(new Date());
+        }
+      }
+    };
+    load();
+    const id = setInterval(load, 30_000);
+    return () => { isMounted = false; clearInterval(id); };
+  }, []);
+
+  const indicator = useMemo(() => {
+    const overall = data?.overall;
+    if (error) return { color: "bg-gray-500", text: "Нет соединения" };
+    if (overall === "up") return { color: "bg-green-500", text: "Все сервера MONA работают стабильно" };
+    if (overall === "degraded") return { color: "bg-yellow-400", text: data?.message || "Небольшие задержки" };
+    if (overall === "down") return { color: "bg-red-500", text: data?.message || "Сервис недоступен" };
+    return { color: "bg-gray-500", text: "Проверяем статус…" };
+  }, [data, error]);
+
+  return { data, error, lastUpdate, indicator };
+};
+
+// ==== Компоненты ====
+const Header: React.FC = () => {
+  const [open, setOpen] = useState(false);
+  useEffect(() => {
+    const onEsc = (e: KeyboardEvent) => e.key === "Escape" && setOpen(false);
+    window.addEventListener("keydown", onEsc);
+    return () => window.removeEventListener("keydown", onEsc);
+  }, []);
+  return (
+    <header className="fixed top-0 inset-x-0 z-50 backdrop-blur supports-[backdrop-filter]:bg-black/40 bg-black/30 border-b border-white/5">
+      <div className="mx-auto max-w-7xl px-4 sm:px-6 lg:px-8 h-16 flex items-center justify-between">
+        <a href="#top" className="text-white font-semibold tracking-wider text-lg" aria-label="MONA — на главную">MONA</a>
+        <nav className="hidden md:flex items-center gap-8 text-sm text-gray-300">
+          <a href="#advantages" className="hover:text-white transition">Преимущества</a>
+          <a href="#plans" className="hover:text-white transition">Тарифы</a>
+          <a href="#status" className="hover:text-white transition">Статус</a>
+          <a href="#faq" className="hover:text-white transition">FAQ</a>
+          <a href="#support" className="hover:text-white transition">Поддержка</a>
+        </nav>
+        <div className="hidden md:block">
+          <a href={tgLink} target="_blank" rel="noreferrer" className="inline-flex items-center rounded-xl px-4 py-2 text-sm font-medium text-white bg-red-600 hover:bg-red-500 active:bg-red-700 transition focus:outline-none focus-visible:ring focus-visible:ring-red-400/50">
+            Подключить VPN
+          </a>
+        </div>
+        <button className="md:hidden text-gray-200 p-2" aria-label="Открыть меню" onClick={() => setOpen(true)}>
+          <IconMenu className="w-6 h-6" />
+        </button>
+      </div>
+
+      {open && (
+        <div className="md:hidden bg-[#0B0B0F] border-t border-white/10">
+          <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-4 space-y-3">
+            <div className="flex justify-end">
+              <button className="text-gray-300 p-2" aria-label="Закрыть меню" onClick={() => setOpen(false)}>
+                <IconClose className="w-6 h-6" />
+              </button>
+            </div>
+            <a onClick={() => setOpen(false)} href="#advantages" className="block text-gray-300 hover:text-white">Преимущества</a>
+            <a onClick={() => setOpen(false)} href="#plans" className="block text-gray-300 hover:text-white">Тарифы</a>
+            <a onClick={() => setOpen(false)} href="#status" className="block text-gray-300 hover:text-white">Статус</a>
+            <a onClick={() => setOpen(false)} href="#faq" className="block text-gray-300 hover:text-white">FAQ</a>
+            <a onClick={() => setOpen(false)} href="#support" className="block text-gray-300 hover:text-white">Поддержка</a>
+            <a href={tgLink} target="_blank" rel="noreferrer" className="inline-flex items-center rounded-xl px-4 py-2 text-sm font-medium text-white bg-red-600 hover:bg-red-500 active:bg-red-700 transition">
+              Подключить VPN
+            </a>
+          </div>
+        </div>
+      )}
+    </header>
+  );
+};
+
+const Hero: React.FC = () => (
+  <section id="top" className="relative overflow-hidden pt-28 sm:pt-32 pb-16 sm:pb-24 bg-gradient-to-b from-[#0B0B0F] via-[#0F1016] to-[#0B0B0F]">
+    {/* Усиленные красные размытые блики (анимация) */}
+    <div className="pointer-events-none absolute inset-0 -z-10" aria-hidden="true">
+      <div className="absolute -top-32 -left-24 w-[35rem] h-[35rem] rounded-full blur-[160px] opacity-40 animate-blob bg-[radial-gradient(closest-side,rgba(239,68,68,0.6),rgba(239,68,68,0)_70%)]" />
+      <div className="absolute top-24 right-[-10rem] w-[28rem] h-[28rem] rounded-full blur-[150px] opacity-35 animate-blob-slow animation-delay-2000 bg-[radial-gradient(closest-side,rgba(239,68,68,0.5),rgba(239,68,68,0)_70%)]" />
+      <div className="absolute bottom-[-8rem] left-[25%] w-[30rem] h-[30rem] rounded-full blur-[180px] opacity-25 animate-blob animation-delay-4000 bg-[radial-gradient(closest-side,rgba(239,68,68,0.45),rgba(239,68,68,0)_70%)]" />
+    </div>
+    {/* Слабая радиальная подложка сверху */}
+    <div className="pointer-events-none absolute inset-0 bg-[radial-gradient(50%_50%_at_50%_0%,rgba(239,68,68,0.10)_0%,rgba(239,68,68,0)_60%)]" aria-hidden="true" />
+
+    <div className="mx-auto max-w-7xl px-4 sm:px-6 lg:px-8 relative">
+      <div className="max-w-2xl">
+        <h1 className="text-3xl sm:text-5xl font-extrabold tracking-tight text-white">
+          Быстрый и безопасный доступ в интернет с MONA VPN
+        </h1>
+        <p className="mt-4 text-base sm:text-lg text-gray-300 max-w-lg">
+          Подключись за 30 секунд — один ключ для всех устройств. Оплата и автовыдача ключей — в Telegram-боте.
+        </p>
+        <div className="mt-8 flex flex-wrap gap-3">
+          <a href={tgLink} target="_blank" rel="noreferrer" className="inline-flex items-center rounded-xl px-5 py-3 text-sm font-semibold text-white bg-red-600 hover:bg-red-500 active:bg-red-700 transition focus:outline-none focus-visible:ring focus-visible:ring-red-400/50">
+            Подключить VPN
+          </a>
+          <a href="#guides" className="inline-flex items-center rounded-xl px-5 py-3 text-sm font-semibold text-white/90 ring-1 ring-white/15 hover:bg-white/5 transition">
+            Как это работает
+          </a>
+        </div>
+      </div>
+    </div>
+  </section>
+);
+
+const Advantages: React.FC = () => {
+  const items = [
+    { icon: IconSpeed, title: "Скорость без ограничений", desc: "Высокая пропускная способность для ежедневных задач." },
+    { icon: IconShield, title: "Защита соединения", desc: "Шифрование трафика и приватность в один клик." },
+    { icon: IconBypass, title: "Обходит блокировки", desc: "Стабильный доступ к сайтам и сервисам." },
+    { icon: IconNoLogs, title: "Без логов", desc: "Мы не храним историю активности пользователей." },
+  ];
+  return (
+    <section id="advantages" className="py-16 sm:py-20 bg-[#0F1016]">
+      <div className="mx-auto max-w-7xl px-4 sm:px-6 lg:px-8">
+        <h2 className="text-2xl sm:text-3xl font-bold text-white">Преимущества</h2>
+        <div className="mt-8 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-6">
+          {items.map((it, i) => (
+            <div key={i} className="group rounded-2xl border border-white/10 bg-white/5 hover:bg-white/[0.07] transition p-5">
+              <it.icon className="w-8 h-8 text-white/80 group-hover:text-white" />
+              <h3 className="mt-4 text-white font-semibold">{it.title}</h3>
+              <p className="mt-1 text-sm text-gray-300">{it.desc}</p>
+            </div>
+          ))}
+        </div>
+      </div>
+    </section>
+  );
+};
+
+const Plans: React.FC = () => {
+  const plans = [
+    { title: "1 месяц", price: "100 ₽" },
+    { title: "3 месяца", price: "240 ₽", featured: true },
+    { title: "6 месяцев", price: "420 ₽" },
+    { title: "12 месяцев", price: "720 ₽" },
+  ];
+  return (
+    <section id="plans" className="py-16 sm:py-20 bg-[#0B0B0F]">
+      <div className="mx-auto max-w-7xl px-4 sm:px-6 lg:px-8">
+        <h2 className="text-2xl sm:text-3xl font-bold text-white">Тарифы</h2>
+        <div className="mt-8 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-6">
+          {plans.map((p, idx) => (
+            <div key={idx} className={`rounded-2xl border ${p.featured ? "border-red-500/60" : "border-white/10"} bg-white/5 hover:bg-white/[0.07] transition p-6 flex flex-col`}>
+              <div className="flex-1">
+                <h3 className="text-white font-semibold text-lg">{p.title}</h3>
+                <p className="mt-2 text-3xl font-extrabold text-white">{p.price}</p>
+                <ul className="mt-4 space-y-2 text-sm text-gray-300">
+                  <li>Один ключ для всех устройств</li>
+                  <li>Быстрая активация после оплаты</li>
+                  <li>Поддержка в Telegram</li>
+                </ul>
+              </div>
+              <a href={tgLink} target="_blank" rel="noreferrer" className="mt-6 inline-flex items-center justify-center rounded-xl px-4 py-2 text-sm font-semibold text-white bg-red-600 hover:bg-red-500 active:bg-red-700 transition">
+                Подключить в Telegram
+              </a>
+            </div>
+          ))}
+        </div>
+        <p className="mt-4 text-sm text-gray-400">Оплата банковской картой или СБП в Telegram-боте. Ключ выдаётся автоматически сразу после оплаты.</p>
+      </div>
+    </section>
+  );
+};
+
+const Status: React.FC = () => {
+  const { data, error, lastUpdate, indicator } = useStatus();
+  return (
+    <section id="status" className="py-16 sm:py-20 bg-[#0F1016]">
+      <div className="mx-auto max-w-7xl px-4 sm:px-6 lg:px-8">
+        <h2 className="text-2xl sm:text-3xl font-bold text-white">Статус сети</h2>
+        <div className="mt-6 rounded-2xl border border-white/10 bg-white/5 p-5">
+          <div className="flex items-center gap-3 text-white">
+            <span className={`inline-block w-3 h-3 rounded-full ${indicator.color}`} aria-hidden="true" />
+            <span className="font-medium">{indicator.text}</span>
+          </div>
+          <div className="mt-4 flex flex-wrap items-center gap-2">
+            {data?.regions?.map((r, i) => (
+              <span key={i} className={`px-2.5 py-1 rounded-full text-xs font-medium ring-1 ring-white/10 text-white/90 ${r.status === "up" ? "bg-white/10" : r.status === "degraded" ? "bg-yellow-500/20" : "bg-red-500/20"}`}>
+                {r.name} · {r.latency_ms} ms
+              </span>
+            ))}
+          </div>
+          <div className="mt-3 text-xs text-gray-400">Обновлено: {lastUpdate ? formatTime(lastUpdate) : "—"}</div>
+          {error && <div className="mt-3 text-xs text-red-400">Не удалось получить статус с сервера, показаны резервные данные.</div>}
+        </div>
+      </div>
+    </section>
+  );
+};
+
+const Guides: React.FC = () => {
+  const steps = [
+    { n: 1, title: "Открой Telegram-бота", desc: "@monavpn_bot", href: tgLink },
+    { n: 2, title: "Оплати тариф", desc: "Банковская карта или СБП", href: tgLink },
+    { n: 3, title: "Получи ключ и подключись", desc: "Автовыдача, один ключ для всех устройств", href: tgLink },
+  ];
+  return (
+    <section id="guides" className="py-16 sm:py-20 bg-[#0B0B0F]">
+      <div className="mx-auto max-w-7xl px-4 sm:px-6 lg:px-8">
+        <h2 className="text-2xl sm:text-3xl font-bold text-white">Как подключиться</h2>
+        <div className="mt-8 grid grid-cols-1 md:grid-cols-3 gap-6">
+          {steps.map((s) => (
+            <div key={s.n} className="rounded-2xl border border-white/10 bg-white/5 p-6">
+              <div className="text-red-500 text-3xl font-extrabold">{s.n}</div>
+              <h3 className="mt-2 text-white font-semibold">{s.title}</h3>
+              <p className="mt-1 text-sm text-gray-300">{s.desc}</p>
+              <a href={s.href} target="_blank" rel="noreferrer" className="mt-4 inline-flex text-sm font-medium text-red-400 hover:text-red-300">
+                Открыть бота →
+              </a>
+            </div>
+          ))}
+        </div>
+        <p className="mt-4 text-sm text-gray-400">Поддерживаются устройства: iOS, Android, Windows, macOS, Linux.</p>
+      </div>
+    </section>
+  );
+};
+
+const FAQ: React.FC = () => {
+  const [open, setOpen] = useState<number | null>(null);
+  const items = [
+    { q: "Что такое MONA VPN?", a: "Сервис для безопасного и быстрого доступа к интернету с одним ключом для всех устройств." },
+    { q: "Как оплатить подписку?", a: "Через Telegram-бота банковской картой или СБП." },
+    { q: "Как быстро выдается ключ?", a: "Автоматически сразу после оплаты." },
+    { q: "На каких устройствах работает?", a: "iOS, Android, Windows, macOS, Linux." },
+    { q: "Вы храните логи?", a: "Нет, мы придерживаемся политики No-logs." },
+    { q: "Можно ли вернуть деньги?", a: "В течение 24 часов, если ключ не активирован (уточните свою политику)." },
+    { q: "Куда обращаться за поддержкой?", a: "В Telegram: @monavpn_bot." },
+  ];
+  return (
+    <section id="faq" className="py-16 sm:py-20 bg-[#0F1016]">
+      <div className="mx-auto max-w-7xl px-4 sm:px-6 lg:px-8">
+        <h2 className="text-2xl sm:text-3xl font-bold text-white">FAQ</h2>
+        <div className="mt-6 divide-y divide-white/10 rounded-2xl border border-white/10 bg-white/5">
+          {items.map((it, i) => {
+            const isOpen = open === i;
+            return (
+              <div key={i}>
+                <button className="w-full flex items-center justify-between text-left px-5 py-4 focus:outline-none" aria-expanded={isOpen} onClick={() => setOpen(isOpen ? null : i)}>
+                  <span className="text-white font-medium">{it.q}</span>
+                  <span className="ml-4 text-gray-400" aria-hidden="true">{isOpen ? "−" : "+"}</span>
+                </button>
+                {isOpen && <div className="px-5 pb-4 text-sm text-gray-300">{it.a}</div>}
+              </div>
+            );
+          })}
+        </div>
+      </div>
+    </section>
+  );
+};
+
+const Support: React.FC = () => (
+  <section id="support" className="py-16 sm:py-20 bg-[#0B0B0F]">
+    <div className="mx-auto max-w-7xl px-4 sm:px-6 lg:px-8">
+      <div className="rounded-2xl border border-white/10 bg-white/5 p-6 sm:p-8 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4">
+        <div>
+          <h2 className="text-2xl font-bold text-white">Нужна помощь?</h2>
+          <p className="mt-1 text-sm text-gray-300">Свяжись с нами в Telegram — мы отвечаем быстрее всего.</p>
+        </div>
+        <a href={tgLink} target="_blank" rel="noreferrer" className="inline-flex items-center rounded-xl px-5 py-3 text-sm font-semibold text-white bg-red-600 hover:bg-red-500 active:bg-red-700 transition">
+          Открыть поддержку
+        </a>
+      </div>
+    </div>
+  </section>
+);
+
+const Legal: React.FC = () => (
+  <section className="py-16 sm:py-20 bg-[#0F1016]">
+    <div className="mx-auto max-w-7xl px-4 sm:px-6 lg:px-8 grid grid-cols-1 md:grid-cols-2 gap-10">
+      <div id="privacy" className="rounded-2xl border border-white/10 bg-white/5 p-6">
+        <h3 className="text-white font-semibold text-xl">Политика конфиденциальности</h3>
+        <div className="mt-3 text-sm text-gray-300 space-y-3">
+          <p>Мы обрабатываем минимум технических данных, необходимых для работы сайта. Оплата и идентификация пользователей происходят в Telegram-боте MONA. Cookie используются только для базовой работы интерфейса (без аналитики).</p>
+          <ul className="list-disc pl-5">
+            <li>Какие данные обрабатываются на сайте: агрегированные технические (лог веб-сервера), без персонализации.</li>
+            <li>Оплата и выдача ключей: полностью через Telegram-бот.</li>
+            <li>Запросы по данным: через контакт в Telegram.</li>
+          </ul>
+        </div>
+      </div>
+      <div id="terms" className="rounded-2xl border border-white/10 bg-white/5 p-6">
+        <h3 className="text-white font-semibold text-xl">Условия использования</h3>
+        <div className="mt-3 text-sm text-gray-300 space-y-3">
+          <p>MONA VPN — сервис доступа к защищённому соединению. Запрещена незаконная активность и злоупотребления. Мы придерживаемся политики No-logs.</p>
+          <ul className="list-disc pl-5">
+            <li>Оплата и возвраты: условия возврата — в течение 24 часов, если ключ не активирован (можете адаптировать).</li>
+            <li>No-logs: не храним историю активности пользователей.</li>
+            <li>Отказ от ответственности: использование сервиса осуществляется на ваш риск.</li>
+          </ul>
+        </div>
+      </div>
+    </div>
+  </section>
+);
+
+// ==== Мини-тесты (dev) ====
+if (typeof window !== "undefined" && process.env.NODE_ENV !== "production") {
+  const sampleOK: StatusResponse = {
+    updated_at: new Date().toISOString(),
+    overall: "up",
+    message: "ok",
+    regions: [
+      { name: "EU", status: "up", latency_ms: 10 },
+      { name: "RU", status: "degraded", latency_ms: 55 },
+    ],
+  };
+  const sampleBad: any = { overall: "unknown", regions: [{ name: 42 }] };
+  console.assert(validateStatusResponse(sampleOK) === true, "validateStatusResponse should accept valid payload");
+  console.assert(validateStatusResponse(sampleBad) === false, "validateStatusResponse should reject invalid payload");
+}
+
+// ==== Приложение ====
+const App: React.FC = () => {
+  useEffect(() => {
+    if (typeof document !== "undefined") {
+      document.title = "MONA VPN — быстрый и безопасный доступ в интернет";
+      const metaDesc = document.querySelector('meta[name="description"]') as HTMLMetaElement | null;
+      if (!metaDesc) {
+        const m = document.createElement("meta");
+        m.name = "description";
+        m.content = "Подключись за 30 секунд. Автовыдача ключа в Telegram-боте. Тарифы от 100 ₽ в месяц.";
+        document.head.appendChild(m);
+      }
+    }
+  }, []);
+
+  return (
+    <div className="relative min-h-screen overflow-hidden bg-[#0B0B0F] text-white selection:bg-red-600/30">
+      <GlobalStyles />
+      <GlobalBackground />
+      <Header />
+      <main>
+        <Hero />
+        <Advantages />
+        <Plans />
+        <Status />
+        <Guides />
+        <FAQ />
+        <Support />
+        <Legal />
+      </main>
+      <footer className="border-t border-white/10 bg-[#0B0B0F]">
+        <div className="mx-auto max-w-7xl px-4 sm:px-6 lg:px-8 py-8 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4">
+          <div>
+            <a href="#top" className="text-white font-semibold tracking-wider">MONA</a>
+            <nav className="mt-3 sm:mt-1 flex flex-wrap gap-x-4 gap-y-2 text-sm text-gray-300">
+              <a href="#advantages" className="hover:text-white">Преимущества</a>
+              <a href="#plans" className="hover:text-white">Тарифы</a>
+              <a href="#status" className="hover:text-white">Статус</a>
+              <a href="#faq" className="hover:text-white">FAQ</a>
+              <a href="#support" className="hover:text-white">Поддержка</a>
+              <a href="#privacy" className="hover:text-white">Политика</a>
+              <a href="#terms" className="hover:text-white">Условия</a>
+            </nav>
+          </div>
+          <div className="flex items-center gap-3">
+            <a href={tgLink} target="_blank" rel="noreferrer" className="inline-flex items-center rounded-xl px-4 py-2 text-sm font-medium text-white bg-red-600 hover:bg-red-500 active:bg-red-700 transition">
+              Подключить VPN
+            </a>
+            <span className="text-xs text-gray-400">© 2025 MONA VPN</span>
+          </div>
+        </div>
+      </footer>
+    </div>
+  );
+};
+
+export default App;
 
